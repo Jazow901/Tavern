@@ -1,5 +1,6 @@
 import { chat } from '../script.js';
 import { t } from './i18n.js';
+import { debounce } from './utils.js';
 import { eventSource, event_types } from './events.js';
 import { extension_settings } from './extensions.js';
 import { focusTrap } from '../lib.js';
@@ -16,6 +17,20 @@ let currentFocusTrap = null;
 const DEBUG_A11Y = new URLSearchParams(window.location.search).has(
     'debug_a11y',
 );
+
+// Focus trap references for various modal popups
+let dialogPopupTrap = null;
+let customPopupTrap = null;
+let shadowPopupTrap = null;
+let charPopupTrap = null;
+let worldPopupTrap = null;
+let promptManagerTrap = null;
+let activePopupTrap = null;
+let previousFocusBeforePopup = null;
+let selectChatTrap = null;
+let optionsMenuTrap = null;
+let extensionsMenuTrap = null;
+let qrEditorTrap = null;
 
 /** Selectors for elements that function as buttons but might be <div> or <span> tags. */
 const buttonSelectors = [
@@ -924,6 +939,151 @@ export function handleDrawerFocus(triggerButton, drawerElement, isOpening) {
 }
 
 /**
+ * Safely creates or updates a focus trap for a specific popup.
+ *
+ * @param {any} trapRef - Existing trap reference (if any)
+ * @param {string} selector - CSS selector for the popup
+ * @param {Object} options - FocusTrap options
+ * @returns {any} The updated trap reference
+ */
+function setupTrapForPopup(trapRef, selector, options = {}) {
+    const el = /** @type {HTMLElement} */ (document.querySelector(selector));
+    if (!el) return trapRef;
+
+    const isVisible = $(el).is(':visible') && $(el).css('opacity') !== '0';
+
+    if (isVisible && !trapRef) {
+        try {
+            trapRef = focusTrap.createFocusTrap(el, {
+                escapeDeactivates: false,
+                clickOutsideDeactivates: false,
+                fallbackFocus: el,
+                ...options,
+            });
+            trapRef.activate();
+            logDebug('FocusTrap', `Activated trap for ${selector}`);
+        } catch (e) {
+            console.warn(`[A11y] Failed to activate trap for ${selector}`, e);
+        }
+    } else if (!isVisible && trapRef) {
+        try {
+            trapRef.deactivate();
+            logDebug('FocusTrap', `Deactivated trap for ${selector}`);
+        } catch (e) {
+            logDebug(
+                'FocusTrap',
+                `Failed to deactivate trap for ${selector}`,
+                e,
+            );
+        }
+        trapRef = null;
+    }
+    return trapRef;
+}
+
+/**
+ * Manages keyboard focus traps for all major dialogs.
+ * Ensures users cannot accidentally tab into the background while a popup is open.
+ * Evaluates popups based on their z-index/priority hierarchy.
+ */
+export const managePopupTraps = () => {
+    if (!isA11yEnabled || !focusTrap) return;
+
+    // Define trap hierarchy (highest priority first)
+    const popups = [
+        {
+            id: '#shadow_popup',
+            ref: shadowPopupTrap,
+            setRef: (val) => (shadowPopupTrap = val),
+        },
+        {
+            id: '#custom_popup',
+            ref: customPopupTrap,
+            setRef: (val) => (customPopupTrap = val),
+        },
+        {
+            id: '#dialogue_popup',
+            ref: dialogPopupTrap,
+            setRef: (val) => (dialogPopupTrap = val),
+        },
+        {
+            id: '#qr--modalEditor',
+            ref: qrEditorTrap,
+            setRef: (val) => (qrEditorTrap = val),
+        },
+        {
+            id: '#select_chat_popup',
+            ref: selectChatTrap,
+            setRef: (val) => (selectChatTrap = val),
+        },
+        {
+            id: '#character_popup',
+            ref: charPopupTrap,
+            setRef: (val) => (charPopupTrap = val),
+        },
+        {
+            id: '#world_popup',
+            ref: worldPopupTrap,
+            setRef: (val) => (worldPopupTrap = val),
+        },
+        {
+            id: '#completion_prompt_manager_popup',
+            ref: promptManagerTrap,
+            setRef: (val) => (promptManagerTrap = val),
+        },
+        {
+            id: '#options',
+            ref: optionsMenuTrap,
+            setRef: (val) => (optionsMenuTrap = val),
+        },
+        {
+            id: '#extensionsMenu',
+            ref: extensionsMenuTrap,
+            setRef: (val) => (extensionsMenuTrap = val),
+        },
+    ];
+
+    let foundActive = false;
+
+    for (const p of popups) {
+        const el = document.querySelector(p.id);
+        const isVisible =
+            el && $(el).is(':visible') && $(el).css('opacity') !== '0';
+
+        if (isVisible && !foundActive) {
+            foundActive = true;
+            // Only save previous focus if we weren't already inside a popup
+            if (
+                !activePopupTrap &&
+                document.activeElement &&
+                document.activeElement !== document.body
+            ) {
+                previousFocusBeforePopup = document.activeElement;
+            }
+            activePopupTrap = p.id;
+            p.setRef(setupTrapForPopup(p.ref, p.id));
+        } else {
+            // Deactivate others
+            p.setRef(setupTrapForPopup(p.ref, p.id));
+        }
+    }
+
+    if (!foundActive && activePopupTrap) {
+        // All popups are closed, restore focus safely
+        activePopupTrap = null;
+        if (
+            previousFocusBeforePopup &&
+            document.body.contains(previousFocusBeforePopup)
+        ) {
+            $(previousFocusBeforePopup).trigger('focus');
+        } else {
+            $('#send_textarea').trigger('focus');
+        }
+        previousFocusBeforePopup = null;
+    }
+};
+
+/**
  * Removes all accessibility enhancements, attributes, and listeners.
  */
 function cleanupA11y() {
@@ -951,6 +1111,36 @@ function cleanupA11y() {
     $('#autoComplete').removeAttr('role');
     $('.autoCompleteItem').removeAttr('role aria-selected id');
     $('.autoCompleteDetailsWrap').removeAttr('aria-live aria-atomic');
+
+    // Cleanup focus traps
+    const traps = [
+        dialogPopupTrap,
+        customPopupTrap,
+        shadowPopupTrap,
+        charPopupTrap,
+        worldPopupTrap,
+        promptManagerTrap,
+    ];
+    traps.forEach((trap) => {
+        if (trap) {
+            try {
+                trap.deactivate();
+            } catch (e) {
+                logDebug(
+                    'cleanupA11y',
+                    'Trap deactivation failed during cleanup',
+                    e,
+                );
+            }
+        }
+    });
+    dialogPopupTrap = null;
+    customPopupTrap = null;
+    shadowPopupTrap = null;
+    charPopupTrap = null;
+    worldPopupTrap = null;
+    promptManagerTrap = null;
+    activePopupTrap = null;
 
     logDebug('cleanupA11y', 'Accessibility features cleaned up.');
 }
@@ -1196,6 +1386,42 @@ export function initAccessibility() {
             attributeFilter: ['class'],
         });
     }
+
+    /**
+     * Debounced observer to manage focus traps whenever modals/popups appear or disappear.
+     * Watches the body for style changes on modal wrappers.
+     */
+    const debouncedTrapManager = debounce(() => managePopupTraps(), 100);
+    const bodyObserver = new MutationObserver((mutations) => {
+        if (!isA11yEnabled) return;
+
+        let shouldCheckTraps = false;
+        for (const m of mutations) {
+            if (
+                m.type === 'attributes' &&
+                (m.attributeName === 'style' || m.attributeName === 'class')
+            ) {
+                const target = /** @type {HTMLElement} */ (m.target);
+                if (
+                    target.id !== 'send_textarea' &&
+                    !target.classList.contains('mes')
+                ) {
+                    shouldCheckTraps = true;
+                    break;
+                }
+            }
+        }
+
+        if (shouldCheckTraps) {
+            debouncedTrapManager();
+        }
+    });
+
+    bodyObserver.observe(document.body, {
+        attributes: true,
+        subtree: true,
+        attributeFilter: ['style', 'class'],
+    });
 
     logDebug('initAccessibility', 'Accessibility module initialized.');
 }

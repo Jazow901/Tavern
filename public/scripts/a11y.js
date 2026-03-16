@@ -19,18 +19,10 @@ const DEBUG_A11Y = new URLSearchParams(window.location.search).has(
 );
 
 // Focus trap references for various modal popups
-let dialogPopupTrap = null;
-let customPopupTrap = null;
-let shadowPopupTrap = null;
-let charPopupTrap = null;
-let worldPopupTrap = null;
-let promptManagerTrap = null;
 let activePopupTrap = null;
 let previousFocusBeforePopup = null;
-let selectChatTrap = null;
 let optionsMenuTrap = null;
 let extensionsMenuTrap = null;
-let qrEditorTrap = null;
 
 /** Selectors for elements that function as buttons but might be <div> or <span> tags. */
 const buttonSelectors = [
@@ -957,6 +949,7 @@ function setupTrapForPopup(trapRef, selector, options = {}) {
             trapRef = focusTrap.createFocusTrap(el, {
                 escapeDeactivates: false,
                 clickOutsideDeactivates: false,
+                allowOutsideClick: true,
                 fallbackFocus: el,
                 ...options,
             });
@@ -989,48 +982,11 @@ function setupTrapForPopup(trapRef, selector, options = {}) {
 export const managePopupTraps = () => {
     if (!isA11yEnabled || !focusTrap) return;
 
-    // Define trap hierarchy (highest priority first)
+    // Define trap hierarchy.
+    // NOTE: Native <dialog> elements (like #dialogue_popup, #custom_popup, #character_popup)
+    // are EXCLUDED because the browser natively traps focus for them.
+    // We only apply manual focus traps to custom floating <div> menus.
     const popups = [
-        {
-            id: '#shadow_popup',
-            ref: shadowPopupTrap,
-            setRef: (val) => (shadowPopupTrap = val),
-        },
-        {
-            id: '#custom_popup',
-            ref: customPopupTrap,
-            setRef: (val) => (customPopupTrap = val),
-        },
-        {
-            id: '#dialogue_popup',
-            ref: dialogPopupTrap,
-            setRef: (val) => (dialogPopupTrap = val),
-        },
-        {
-            id: '#qr--modalEditor',
-            ref: qrEditorTrap,
-            setRef: (val) => (qrEditorTrap = val),
-        },
-        {
-            id: '#select_chat_popup',
-            ref: selectChatTrap,
-            setRef: (val) => (selectChatTrap = val),
-        },
-        {
-            id: '#character_popup',
-            ref: charPopupTrap,
-            setRef: (val) => (charPopupTrap = val),
-        },
-        {
-            id: '#world_popup',
-            ref: worldPopupTrap,
-            setRef: (val) => (worldPopupTrap = val),
-        },
-        {
-            id: '#completion_prompt_manager_popup',
-            ref: promptManagerTrap,
-            setRef: (val) => (promptManagerTrap = val),
-        },
         {
             id: '#options',
             ref: optionsMenuTrap,
@@ -1044,7 +1000,6 @@ export const managePopupTraps = () => {
     ];
 
     let foundActive = false;
-
     for (const p of popups) {
         const el = document.querySelector(p.id);
         const isVisible =
@@ -1113,14 +1068,7 @@ function cleanupA11y() {
     $('.autoCompleteDetailsWrap').removeAttr('aria-live aria-atomic');
 
     // Cleanup focus traps
-    const traps = [
-        dialogPopupTrap,
-        customPopupTrap,
-        shadowPopupTrap,
-        charPopupTrap,
-        worldPopupTrap,
-        promptManagerTrap,
-    ];
+    const traps = [optionsMenuTrap, extensionsMenuTrap];
     traps.forEach((trap) => {
         if (trap) {
             try {
@@ -1134,12 +1082,9 @@ function cleanupA11y() {
             }
         }
     });
-    dialogPopupTrap = null;
-    customPopupTrap = null;
-    shadowPopupTrap = null;
-    charPopupTrap = null;
-    worldPopupTrap = null;
-    promptManagerTrap = null;
+
+    optionsMenuTrap = null;
+    extensionsMenuTrap = null;
     activePopupTrap = null;
 
     logDebug('cleanupA11y', 'Accessibility features cleaned up.');

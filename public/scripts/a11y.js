@@ -982,6 +982,30 @@ function setupTrapForPopup(trapRef, selector, options = {}) {
 export const managePopupTraps = () => {
     if (!isA11yEnabled || !focusTrap) return;
 
+    // Native <dialog> elements have their own supreme focus trapping mechanism.
+    // If an inline-drawer or menu trap is active in the background, its global 'keydown'
+    // listener will intercept Tab/Enter keys, effectively freezing the native dialog.
+    // We PAUSE all our custom traps temporarily if any native dialog is open.
+    const isNativeModalOpen =
+        document.querySelectorAll('dialog[open]').length > 0;
+
+    if (isNativeModalOpen) {
+        if (currentFocusTrap && !currentFocusTrap.paused)
+            currentFocusTrap.pause();
+        if (optionsMenuTrap && !optionsMenuTrap.paused) optionsMenuTrap.pause();
+        if (extensionsMenuTrap && !extensionsMenuTrap.paused)
+            extensionsMenuTrap.pause();
+        return; // Exit early. Let the browser's native modal handle all keyboard events.
+    } else {
+        // Restore background traps if the native modal was just closed
+        if (currentFocusTrap && currentFocusTrap.paused)
+            currentFocusTrap.unpause();
+        if (optionsMenuTrap && optionsMenuTrap.paused)
+            optionsMenuTrap.unpause();
+        if (extensionsMenuTrap && extensionsMenuTrap.paused)
+            extensionsMenuTrap.unpause();
+    }
+
     // Define trap hierarchy.
     // NOTE: Native <dialog> elements (like #dialogue_popup, #custom_popup, #character_popup)
     // are EXCLUDED because the browser natively traps focus for them.
@@ -1342,9 +1366,17 @@ export function initAccessibility() {
 
         let shouldCheckTraps = false;
         for (const m of mutations) {
+            // ST creates and destroys dialogs dynamically, so we must watch childList
+            if (m.type === 'childList') {
+                shouldCheckTraps = true;
+                break;
+            }
+            // Watch 'open' attribute for native dialog toggles
             if (
                 m.type === 'attributes' &&
-                (m.attributeName === 'style' || m.attributeName === 'class')
+                (m.attributeName === 'style' ||
+                    m.attributeName === 'class' ||
+                    m.attributeName === 'open')
             ) {
                 const target = /** @type {HTMLElement} */ (m.target);
                 if (
@@ -1363,9 +1395,10 @@ export function initAccessibility() {
     });
 
     bodyObserver.observe(document.body, {
+        childList: true, // Crucial for detecting dynamically injected <dialog> popups
         attributes: true,
         subtree: true,
-        attributeFilter: ['style', 'class'],
+        attributeFilter: ['style', 'class', 'open'],
     });
 
     logDebug('initAccessibility', 'Accessibility module initialized.');

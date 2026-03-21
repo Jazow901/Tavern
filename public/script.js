@@ -245,6 +245,7 @@ import {
 } from './scripts/personas.js';
 import { getBackgrounds, initBackgrounds, loadBackgroundSettings, background_settings } from './scripts/backgrounds.js';
 import { loader } from './scripts/action-loader.js';
+import { splashscreen, createSplashScreen, destroySplashScreen } from './scripts/splashscreen.js';
 import { BulkEditOverlay } from './scripts/BulkEditOverlay.js';
 import { initTextGenModels } from './scripts/textgen-models.js';
 import { appendFileContent, hasPendingFileAttachment, populateFileAttachment, decodeStyleTags, encodeStyleTags, isExternalMediaAllowed, preserveNeutralChat, restoreNeutralChat, formatCreatorNotes, initChatUtilities, addDOMPurifyHooks } from './scripts/chats.js';
@@ -698,27 +699,14 @@ async function firstLoadInit() {
         throw new Error('Initialization failed');
     }
 
-    const initLoaderOverlay = loader.createOverlay();
-    initLoaderOverlay.classList.add('splash-screen');
-
-    const splashLogo = document.createElement('img');
-    splashLogo.src = '/img/logo.png';
-    splashLogo.alt = 'SillyTavern';
-    splashLogo.className = 'splash-logo';
-    splashLogo.ariaLabel = t`SillyTavern Logo`;
-
-    const splashMessage = document.createElement('h2');
-    splashMessage.className = 'splash-message';
-    splashMessage.textContent = t`Initializing...`;
-
-    initLoaderOverlay.prepend(splashLogo);
-    initLoaderOverlay.appendChild(splashMessage);
+    const initLoaderOverlay = createSplashScreen('/img/logo.png', t`Initializing...`);
 
     const initLoaderHandle = loader.show({
         toastMode: loader.ToastMode.NONE,
         overlayContent: initLoaderOverlay,
     });
 
+    splashscreen.setStatus(t`Preparing core systems...`);
     registerPromptManagerMigration();
     initDomHandlers();
     initStandaloneMode();
@@ -731,31 +719,46 @@ async function firstLoadInit() {
     await initSecrets();
     await readSecretState();
     await initLocales();
+    splashscreen.setStatus(t`Loading chat utilities...`);
     initChatUtilities();
     initDefaultSlashCommands();
+
+    splashscreen.setStatus(t`Configuring AI backends...`);
     initTextGenModels();
     initOpenAI();
     initTextGenSettings();
     initKoboldSettings();
     initNovelAISettings();
     initSystemPrompts();
-    initExtensions();
+
+    splashscreen.setStatus(t`Initializing extensions...`);
+    await initExtensions();
     initExtensionSlashCommands();
     ToolManager.initToolSlashCommands();
+
+    splashscreen.setStatus(t`Loading presets...`);
     await initPresetManager();
     await initSystemMessages();
+
+    splashscreen.setStatus(t`Loading settings...`);
     await getSettings(initLoaderHandle);
-    initKeyboard();
-    initDynamicStyles();
+
+    splashscreen.setStatus(t`Loading characters...`);
     initTags();
-    initBookmarks();
-    await getUserAvatars(true, user_avatar);
     await getCharacters();
+
+    splashscreen.setStatus(t`Loading user data...`);
+    await getUserAvatars(true, user_avatar);
     await getBackgrounds();
     await initTokenizers();
     initBackgrounds();
     initAuthorsNote();
     await initPersonas();
+
+    splashscreen.setStatus(t`Preparing UI components...`);
+    initKeyboard();
+    initDynamicStyles();
+    initBookmarks();
     await initSlashCommandAutoComplete();
     initMacroAutoComplete();
     initWorldInfo();
@@ -776,8 +779,14 @@ async function firstLoadInit() {
     initItemizedPrompts();
     initAccessibility();
     addDebugFunctions();
+
+    splashscreen.setStatus(t`Checking extension updates...`);
     doDailyExtensionUpdatesCheck();
+
+    splashscreen.setStatus(t`Finalizing...`);
     await eventSource.emit(event_types.APP_INITIALIZED);
+
+    destroySplashScreen();
     await initLoaderHandle.hide();
     await fixViewport();
     await eventSource.emit(event_types.APP_READY);
@@ -7886,6 +7895,7 @@ export async function getSettings(initLoaderHandle = null) {
         initMacros();
 
         if (data.enable_extensions) {
+            splashscreen.setStatus(t`Loading extensions...`);
             const enableAutoUpdate = Boolean(data.enable_extensions_auto_update);
             const isVersionChanged = settings.currentVersion !== currentVersion;
             await loadExtensionSettings(settings, isVersionChanged, enableAutoUpdate);

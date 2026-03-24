@@ -79,6 +79,7 @@ import { t } from './i18n.js';
 import { ToolManager } from './tool-calling.js';
 import { accountStorage } from './util/AccountStorage.js';
 import { COMETAPI_IGNORE_PATTERNS, IGNORE_SYMBOL, MEDIA_DISPLAY, MEDIA_TYPE } from './constants.js';
+import { getCharacterInlineMediaForField } from './char-media.js';
 import { syncOpenRouterProvidersForModel, updateOpenRouterProvidersWarning } from './textgen-models.js';
 
 export {
@@ -1187,6 +1188,27 @@ async function populateChatCompletion(prompts, chatCompletion, { bias, quietProm
     await addToChatCompletion('charPersonality');
     await addToChatCompletion('scenario');
     await addToChatCompletion('personaDescription');
+
+    // Inline character reference images into system prompts for VLMs
+    if (isImageInliningSupported()) {
+        const fieldToIdentifier = {
+            'description': 'charDescription',
+            'personality': 'charPersonality',
+            'scenario': 'scenario',
+            'first_mes': 'charDescription', // first_mes images attached to description context
+        };
+        for (const [field, identifier] of Object.entries(fieldToIdentifier)) {
+            const media = getCharacterInlineMediaForField(field);
+            if (media.length === 0) continue;
+            const collection = chatCompletion.messages.getItemByIdentifier(identifier);
+            const message = collection?.collection?.[0];
+            if (message) {
+                for (const attachment of media) {
+                    await message.addImage(attachment.url);
+                }
+            }
+        }
+    }
 
     // Collection of control prompts that will always be positioned last
     chatCompletion.setOverriddenPrompts(prompts.overriddenPrompts);

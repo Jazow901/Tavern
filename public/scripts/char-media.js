@@ -20,6 +20,8 @@ import { writeExtensionField } from './extensions.js';
 import { MEDIA_TYPE } from './constants.js';
 import { t } from './i18n.js';
 import { DragAndDropHandler } from './dragdrop.js';
+import { renderTemplateAsync } from './templates.js';
+import { POPUP_RESULT, POPUP_TYPE, callGenericPopup } from './popup.js';
 
 /**
  * @typedef {object} CharacterMediaAttachment
@@ -164,6 +166,7 @@ export function initCharacterMediaHandlers() {
                     await attachImageToCharacter(file, field);
                 }
                 toastr.success(t`${imageFiles.length} image(s) attached as reference.`);
+                await renderCharacterRefImages();
             })();
         };
 
@@ -178,6 +181,7 @@ export function initCharacterMediaHandlers() {
             }
             if (imageFiles.length > 0) {
                 toastr.success(t`${imageFiles.length} image(s) attached as reference.`);
+                await renderCharacterRefImages();
             }
         });
         activeHandlers.push(dndHandler);
@@ -204,11 +208,92 @@ export function destroyCharacterMediaHandlers() {
     }
 }
 
+/** Field name to display label mapping */
+const FIELD_LABELS = {
+    'description': 'Desc',
+    'first_mes': '1st Msg',
+    'personality': 'Pers',
+    'scenario': 'Scen',
+};
+
+/**
+ * Renders the reference images UI in the character editor.
+ */
+export async function renderCharacterRefImages() {
+    const container = document.getElementById('char_ref_images_container');
+    if (!container) return;
+
+    container.innerHTML = '';
+
+    if (this_chid === undefined) return;
+
+    const media = getCharacterInlineMedia();
+    const template = $(await renderTemplateAsync('charRefImages'));
+    const list = template.find('.char_ref_images_list');
+    const countSpan = template.find('.char_ref_images_count');
+
+    if (media.length > 0) {
+        countSpan.text(`(${media.length})`);
+    }
+
+    for (let i = 0; i < media.length; i++) {
+        const attachment = media[i];
+        const item = $('<div class="char_ref_image_item"></div>');
+        item.attr('title', `${attachment.name} (${FIELD_LABELS[attachment.field] || attachment.field})`);
+
+        const img = $('<img>');
+        img.attr('src', attachment.url);
+        img.attr('alt', attachment.name);
+        item.append(img);
+
+        const label = $('<div class="char_ref_image_field_label"></div>');
+        label.text(FIELD_LABELS[attachment.field] || attachment.field);
+        item.append(label);
+
+        const deleteBtn = $('<button class="char_ref_image_delete"><i class="fa-solid fa-xmark"></i></button>');
+        deleteBtn.on('click', async (e) => {
+            e.stopPropagation();
+            const confirm = await callGenericPopup(t`Remove this reference image?`, POPUP_TYPE.CONFIRM);
+            if (confirm !== POPUP_RESULT.AFFIRMATIVE) return;
+            await removeCharacterInlineMedia(i);
+            await renderCharacterRefImages();
+        });
+        item.append(deleteBtn);
+
+        // Click to view full size
+        item.on('click', function () {
+            const fullImg = $('<img>').attr('src', attachment.url).css({ maxWidth: '100%', maxHeight: '80vh' });
+            callGenericPopup(fullImg, POPUP_TYPE.TEXT, '', { wide: true, large: true });
+        });
+
+        list.append(item);
+    }
+
+    // Add button handler
+    const addBtn = template.find('.char_ref_images_add');
+    const fileInput = template.find('.char_ref_images_input');
+
+    addBtn.on('click', () => fileInput.trigger('click'));
+    fileInput.on('change', async function () {
+        if (!(this instanceof HTMLInputElement) || !this.files?.length) return;
+        for (const file of this.files) {
+            await attachImageToCharacter(file, 'description');
+        }
+        if (this.files.length > 0) {
+            toastr.success(t`${this.files.length} image(s) attached as reference.`);
+        }
+        await renderCharacterRefImages();
+    });
+
+    container.appendChild(template.get(0));
+}
+
 /**
  * Initialize event listeners for character media management.
  */
 export function initCharacterMedia() {
     eventSource.on(event_types.CHARACTER_EDITOR_OPENED, () => {
         initCharacterMediaHandlers();
+        renderCharacterRefImages();
     });
 }

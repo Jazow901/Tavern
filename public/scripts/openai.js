@@ -1189,23 +1189,28 @@ async function populateChatCompletion(prompts, chatCompletion, { bias, quietProm
     await addToChatCompletion('scenario');
     await addToChatCompletion('personaDescription');
 
-    // Inline character reference images into system prompts for VLMs
+    // Inline character reference images as a user message for VLMs
+    // Sent as a user message since many LLMs don't support image attachments in system prompts
     if (isImageInliningSupported()) {
-        const fieldToIdentifier = {
-            'description': 'charDescription',
-            'personality': 'charPersonality',
-            'scenario': 'scenario',
-            'first_mes': 'charDescription', // first_mes images attached to description context
-        };
-        for (const [field, identifier] of Object.entries(fieldToIdentifier)) {
-            const media = getCharacterInlineMediaForField(field);
-            if (media.length === 0) continue;
-            const collection = chatCompletion.messages.getItemByIdentifier(identifier);
-            const message = collection?.collection?.[0];
-            if (message) {
-                for (const attachment of media) {
-                    await message.addImage(attachment.url);
-                }
+        const refImageFields = ['description', 'personality', 'scenario', 'first_mes'];
+        const allMedia = refImageFields.flatMap(field => getCharacterInlineMediaForField(field));
+        if (allMedia.length > 0) {
+            const refImageMessage = await Message.createAsync('user', '[Reference images for this character]', 'charRefImages');
+            for (const attachment of allMedia) {
+                await refImageMessage.addImage(attachment.url);
+            }
+            const refImageCollection = new MessageCollection('charRefImages');
+            refImageCollection.add(refImageMessage);
+            // Insert after personaDescription (last character info prompt), before control prompts
+            const personaIdx = chatCompletion.messages.collection.findIndex(
+                item => item.identifier === 'personaDescription',
+            );
+            if (personaIdx !== -1 && chatCompletion.canAfford(refImageMessage)) {
+                chatCompletion.messages.collection.splice(personaIdx + 1, 0, refImageCollection);
+                chatCompletion.decreaseTokenBudgetBy(refImageMessage.getTokens());
+            } else if (chatCompletion.canAfford(refImageMessage)) {
+                chatCompletion.messages.collection.push(refImageCollection);
+                chatCompletion.decreaseTokenBudgetBy(refImageMessage.getTokens());
             }
         }
     }
@@ -3720,7 +3725,10 @@ export class ChatCompletion {
             }
 
             const shouldSquash = (message) => {
-                return !excludeList.includes(message.identifier) && message.role === 'system' && !message.name;
+                return !excludeList.includes(message.identifier)
+                    && message.role === 'system'
+                    && !message.name
+                    && !Array.isArray(message.content); // Don't squash multimodal messages (e.g. with images)
             };
 
             if (shouldSquash(message)) {
